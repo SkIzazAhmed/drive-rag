@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.env
+data/
+!tests/data/
+.DS_Store
+# never commit Google keys
+service-account*.json
+*-key.json
+nimbus-rag-*.json

@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Drive RAG</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f7f4;--card:#fff;--ink:#1c2320;--soft:#5d6863;--line:#d9dfda;--accent:#0b6b4f;--on:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:#121614;--card:#1b211e;--ink:#e8edea;--soft:#9aa6a0;--line:#303935;--accent:#5cc7a2;--on:#0d1411}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,sans-serif}
+main{max-width:760px;margin:0 auto;padding:32px 16px 48px}
+header{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}
+h1{font-size:1.5rem;margin:0}
+#status{color:var(--soft);margin:4px 0 24px;white-space:pre-line}
+button,input,select{font:inherit;color:inherit;border:1px solid var(--line);border-radius:8px;padding:10px 14px;background:var(--card)}
+button{cursor:pointer}button.main{background:var(--accent);border-color:var(--accent);color:var(--on);font-weight:600}
+button:disabled{opacity:.55;cursor:wait}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+form{display:grid;grid-template-columns:1fr auto;gap:8px}
+.filters{grid-column:1/-1;display:flex;gap:12px;flex-wrap:wrap;align-items:center;color:var(--soft);font-size:.9rem}
+.filters select{padding:6px 8px}
+article{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-top:16px;overflow-wrap:anywhere}
+article h2{font-size:1rem;margin:0 0 8px}article p{margin:0;white-space:pre-line}
+.src{margin-top:12px;font-size:.9rem;color:var(--soft)}.src a{color:var(--accent)}
+details{margin-top:8px}blockquote{margin:8px 0;padding-left:12px;border-left:3px solid var(--line);white-space:pre-line}
+</style>
+</head>
+<body><main>
+<header><h1>Ask your Drive</h1><button id="sync">Sync Drive</button></header>
+<p id="status" role="status">Loading…</p>
+<form id="ask">
+  <input id="q" aria-label="Question" placeholder="What is our refund policy?" required minlength="2" maxlength="1000" autocomplete="off">
+  <button class="main" id="go">Ask</button>
+  <div class="filters">
+    <label>Folder <select id="folder"><option value="">All</option></select></label>
+    <label>Type <select id="type"><option value="">All</option><option value="pdf">PDF</option><option value="gdoc">Google Doc</option><option value="docx">Word</option><option value="txt">Text</option></select></label>
+    <label><input type="checkbox" id="archived"> Include archive</label>
+  </div>
+</form>
+<section id="log" aria-live="polite"></section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text) e.textContent = text; if (cls) e.className = cls; return e; };
+async function call(path, options) {
+  const r = await fetch(path, options), body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.error || (typeof body.detail === "string" ? body.detail : "Request failed (" + r.status + ")"));
+  return body;
+}
+async function refresh(note) {
+  try {
+    const docs = await call("/documents"), n = s => docs.filter(d => d.status === s).length;
+    $("status").textContent = (note ? note + "\n" : "") + (docs.length
+      ? `${n("indexed")} documents ready, ${n("duplicate")} duplicates, ${n("skipped")} skipped, ${n("failed")} unreadable`
+      : "Nothing synced yet. Press Sync Drive.");
+    const chosen = $("folder").value;
+    const names = [...new Set(docs.filter(d => d.status === "indexed").flatMap(d => d.path.split("/").slice(0, -1)))].sort();
+    $("folder").replaceChildren(new Option("All", ""), ...names.map(f => new Option(f, f)));
+    $("folder").value = names.includes(chosen) ? chosen : "";
+  } catch (e) { $("status").textContent = e.message; }
+}
+$("sync").onclick = async () => {
+  $("sync").disabled = true; $("status").textContent = "Syncing…";
+  try {
+    let job = await call("/sync-drive", { method: "POST" });
+    while (job.status === "running") { await new Promise(r => setTimeout(r, 1000)); job = await call("/sync-drive/" + job.job_id); }
+    if (job.status === "failed") throw new Error(job.error);
+    await refresh(`Synced in ${job.seconds}s: ${job.added.length} added, ${job.updated.length} updated, ${job.renamed.length} renamed, ${job.deleted.length} deleted`);
+  } catch (e) { $("status").textContent = "Sync failed: " + e.message; }
+  $("sync").disabled = false;
+};
+$("ask").onsubmit = async ev => {
+  ev.preventDefault();
+  const query = $("q").value.trim(), card = el("article"), answer = el("p", "Thinking…");
+  card.append(el("h2", query), answer); $("log").prepend(card); $("go").disabled = true;
+  try {
+    const filters = { folder: $("folder").value || null, file_type: $("type").value || null, include_archived: $("archived").checked };
+    const r = await call("/ask", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ query, filters }) });
+    answer.textContent = r.answer; $("q").value = "";
+    if (r.sources.length) {
+      const src = el("div", "Source: ", "src"), urls = Object.fromEntries(r.citations.map(c => [c.file_name, c.url]));
+      r.sources.forEach((s, i) => { if (i) src.append(", "); const a = el("a", s);
+        if (/^https:\/\//.test(urls[s])) { a.href = urls[s]; a.target = "_blank"; a.rel = "noopener"; } src.append(a); });
+      if (r.cached) src.append(" (cached)");
+      const more = el("details"); more.append(el("summary", "Show the passage"), ...r.citations.map(c => el("blockquote", c.text)));
+      src.append(more); card.append(src);
+    }
+  } catch (e) { answer.textContent = e.message; }
+  $("go").disabled = false; $("q").focus();
+};
+refresh();
+</script></body></html>

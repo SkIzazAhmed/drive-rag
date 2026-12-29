@@ -1,0 +1,35 @@
+# API + OpenSearch. Ollama stays on your computer, where it can use the GPU.
+services:
+  opensearch:
+    image: opensearchproject/opensearch:2.19.1
+    environment:
+      discovery.type: single-node
+      DISABLE_SECURITY_PLUGIN: "true"   # local use only: the port is open to this computer alone
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      OPENSEARCH_JAVA_OPTS: "-Xms512m -Xmx512m"
+    ports: ["127.0.0.1:9200:9200"]
+    volumes: ["opensearch:/usr/share/opensearch/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9200/_cluster/health || exit 1"]
+      interval: 10s
+      retries: 18
+
+  api:
+    build: .
+    env_file: .env
+    environment:
+      SEARCH_BACKEND: opensearch
+      OPENSEARCH_URL: http://opensearch:9200
+      GOOGLE_SERVICE_ACCOUNT_FILE: /run/secrets/service-account.json
+      OLLAMA_URL: http://host.docker.internal:11434
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    ports: ["127.0.0.1:8000:8000"]
+    volumes:
+      - data:/app/data
+      - ./service-account.json:/run/secrets/service-account.json:ro
+    depends_on:
+      opensearch: { condition: service_healthy }
+
+volumes:
+  opensearch:
+  data:
