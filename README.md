@@ -14,6 +14,9 @@ curl -X POST http://127.0.0.1:8000/ask -H "Content-Type: application/json" -d '{
 { "answer": "Customers may request a refund within 14 days of delivery...", "sources": ["Refund_Policy.pdf"], "citations": ["..."] }
 ```
 
+**Demo video:** [watch on Google Drive](https://drive.google.com/file/d/15C0ES-iqnZYR_m19f8F18UindJqapPED/view?usp=sharing)
+(2 min 13 s, captions, no sound). The app screens were filmed on a local copy of the sample folder with a small test model.
+
 **Sample questions with real outputs:** [docs/SAMPLE_OUTPUTS.md](docs/SAMPLE_OUTPUTS.md), from a real Google Drive folder
 with `llama3.2:3b`. All 11 sample questions passed on the first sync, and again after a file was edited, one renamed
 and one deleted. The check looks for the key facts in each answer; it does not measure completeness.
